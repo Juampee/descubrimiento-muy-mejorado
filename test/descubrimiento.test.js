@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import meta from '../src/main.js';
-import { detalleCarrito, detalleCampana, EVT_CARRITO, EVT_CAMPANA } from '../src/element.js';
+import { detalleCarrito, detalleCampana, EVT_CARRITO, EVT_CAMPANA, EVT_MONEDA } from '../src/element.js';
 import { CSS } from '../src/estilos.js';
 import { readFileSync } from 'node:fs';
 import { PRODUCTOS, PRODUCTOS_POR_ID, precioBF, filtrar, BLACK_FRIDAY } from '../src/catalogo.js';
@@ -19,7 +19,7 @@ describe('contrato de carga', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
   it('registra ucjc-descubrimiento y exporta { nombre, version }', () => {
     expect(customElements.get('ucjc-descubrimiento')).toBeTruthy();
-    expect(meta).toEqual({ nombre: 'descubrimiento', version: '0.2.0' });
+    expect(meta).toEqual({ nombre: 'descubrimiento', version: '0.3.0' });
   });
   it('no toca nada fuera de su elemento', () => {
     const antes = document.head.innerHTML;
@@ -169,5 +169,25 @@ describe('presentacion-campus@1', () => {
 describe('ocultos sin forzar', () => {
   it('[hidden] gana a las reglas de display de la pieza', () => {
     expect(CSS).toMatch(/\.d \[hidden\],\.d\[hidden\]\{display:none\}/);
+  });
+});
+
+describe('moneda-cambiada@1', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+  it('avisa al cargar y al cambiar, con detail exacto; el carrito sigue en euros', () => {
+    const ev = escuchar(EVT_MONEDA);
+    const car = escuchar(EVT_CARRITO);
+    const n = ev.length;
+    const el = montar();
+    expect(ev.length).toBe(n + 1);
+    expect(ev.at(-1).moneda).toBe('EUR');
+    el.shadowRoot.querySelector('[data-moneda="USD"]').click();
+    expect(ev.at(-1).moneda).toBe('USD');
+    expect(Object.keys(ev.at(-1)).sort()).toEqual(['momento', 'moneda']);
+    expect(el.shadowRoot.querySelector('[data-id="prod-105"] .precio').textContent).toMatch(/32,89/);
+    el.shadowRoot.querySelector('[data-quick="prod-105"]').click();
+    expect(car.at(-1).precio).toBe(29.9);
+    el.shadowRoot.querySelector('[data-moneda="USD"]').click();
+    expect(ev.at(-1).moneda).toBe('USD');
   });
 });

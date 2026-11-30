@@ -67,6 +67,19 @@ export function precioBF(producto, extra = null) {
   return redondear(producto.precio * (1 - d / 100));
 }
 
+/** Monedas de visualización (moneda-cambiada@1). El carrito recibe siempre euros (anadir-al-carrito@1). */
+export const MONEDAS = {
+  EUR: { nombre: 'Euro', simbolo: '€', tasa: 1 },
+  USD: { nombre: 'Dólar', simbolo: '$', tasa: 1.1 },
+  GBP: { nombre: 'Libra', simbolo: '£', tasa: 0.85 },
+};
+
+/** Convierte un precio en euros a la moneda indicada y lo formatea. */
+export const formatoMoneda = (euros, moneda = 'EUR') => {
+  const m = MONEDAS[moneda] || MONEDAS.EUR;
+  return (Math.round(euros * m.tasa * 100) / 100).toLocaleString('es-ES', { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' });
+};
+
 export const euros = (n) =>
   Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 

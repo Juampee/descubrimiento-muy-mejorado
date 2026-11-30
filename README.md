@@ -42,13 +42,15 @@ Antes (v0.1.0): 101 colores a mano, 7 declaraciones forzadas y tipografía propi
 | | |
 | --- | --- |
 | Custom element | `ucjc-descubrimiento` |
-| Export por defecto | `{ nombre: 'descubrimiento', version: '0.2.0' }` |
+| Export por defecto | `{ nombre: 'descubrimiento', version: '0.3.0' }` |
 | Emite | `ucjc:descubrimiento:anadir-al-carrito@1` con **solo** `productoId`, `nombre`, `precio`, `cantidad` |
 | Emite | `ucjc:descubrimiento:campana-cambiada@1` con **solo** `activa`, `codigo`, `etiqueta`, `momento` |
+| Emite | `ucjc:descubrimiento:moneda-cambiada@1` con **solo** `moneda` (`EUR`/`USD`/`GBP`) y `momento`, al cargar y al cambiar (v0.3.0) |
 
 - Ids y precios `prod-101`…`prod-108` se mantienen; se añaden `prod-109`…`prod-114`.
 - El mismo producto viaja **siempre** con el mismo `productoId` y el mismo `nombre` de catálogo, para que Compra A y B lo traten igual (Compra B lo agrupa en una línea). Talla y color se eligen en la ficha pero no viajan: no están en el contrato.
 - En Black Friday, `precio` es el precio rebajado.
+- El selector de moneda (€/$/£) solo cambia lo que se ve; `precio` en el carrito va **siempre en euros**, como dice `anadir-al-carrito@1`.
 - Emite `ucjc:descubrimiento:campana-cambiada@1` (**firmado**) con `activa`, `codigo`, `etiqueta`, `momento`: al cargar la pieza, al encender y al apagar el Black Friday.
 - Emite con `ucjcCampus.emitir` si el shell lo ofrece (comprueba `ucjcCampus.version === '1'`); si no, con `window.dispatchEvent`. No pone listeners en `window`.
 
@@ -58,7 +60,7 @@ Antes (v0.1.0): 101 colores a mano, 7 declaraciones forzadas y tipografía propi
 <ucjc-descubrimiento></ucjc-descubrimiento>
 <!-- abrir directamente en Black Friday -->
 <ucjc-descubrimiento modo="black-friday"></ucjc-descubrimiento>
-<script type="module" src="https://<usuario>.github.io/descubrimiento-muy-mejorado/v0.2.0/remote.js"></script>
+<script type="module" src="https://<usuario>.github.io/descubrimiento-muy-mejorado/v0.3.0/remote.js"></script>
 ```
 
 ## Desarrollo

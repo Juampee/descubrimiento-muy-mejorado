@@ -71,7 +71,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 .d[data-modo="bf"] .pildora{background:${T.panel}}
 .led{width:7px;height:7px;border-radius:50%;background:${T.warn};box-shadow:0 0 0 0 ${a(T.warn, 60)};animation:led 1.8s infinite}
 @keyframes led{70%{box-shadow:0 0 0 7px ${a(T.warn, 0)}}100%{box-shadow:0 0 0 0 ${a(T.warn, 0)}}}
-.bolsa{justify-self:end;position:relative;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:${T.panel};border:1px solid ${T.edge};padding:0;color:${T.brand};transition:border-color .2s}
+.derecha{justify-self:end;display:flex;align-items:center;gap:${s(.7)}}
+.monedas{display:flex;padding:3px;gap:2px;border-radius:${PILL};background:${T.mist}}
+.monedas button{border:0;background:none;border-radius:${PILL};padding:${s(.35)} ${s(.7)};font-size:.72rem;font-weight:700;letter-spacing:.04em;color:${T.muted};white-space:nowrap;transition:background .25s,color .25s}
+.monedas button[aria-pressed="true"]{background:${T.panel};color:${T.brand};box-shadow:0 1px 4px ${a(T.ink, 15)}}
+.d[data-modo="bf"] .monedas{background:${a(T.panel, 10)}}
+.d[data-modo="bf"] .monedas button{color:${a(T.panel, 70)}}
+.d[data-modo="bf"] .monedas button[aria-pressed="true"]{background:${T.panel};color:${T.ink}}
+.bolsa{position:relative;display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:${T.panel};border:1px solid ${T.edge};padding:0;color:${T.brand};transition:border-color .2s}
 .bolsa:hover,.bolsa[aria-expanded="true"]{border-color:${T.bright}}
 .d[data-modo="bf"] .bolsa{background:transparent;border-color:${a(T.panel, 25)};color:${T.panel}}
 .bolsa span{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:${PILL};background:${T.bright};color:${T.panel};font-size:.7rem;font-weight:700;display:grid;place-items:center}
@@ -346,6 +353,7 @@ kbd{font:600 .7rem ${T.sans};border:1px solid ${T.edge};border-radius:${T.radius
 
 /* ---------------------------------------------------------------- adaptable al hueco (no a la ventana) */
 @container pieza (max-width:860px){
+  .top{grid-template-columns:auto 1fr;row-gap:${s(.5)}}.modos{grid-column:1/-1;grid-row:2;justify-self:center}
   .hero{grid-template-columns:1fr;padding:${s(2.5)} ${s(1.6)}}.hero-arte{max-width:360px;order:-1}
   .catalogo{padding:${T.space} ${s(1.2)} ${s(2.4)}}
   .det-panel{grid-template-columns:1fr;border-radius:${r(2)} ${r(2)} 0 0;align-self:end;height:auto;max-height:94vh}
@@ -361,6 +369,7 @@ kbd{font:600 .7rem ${T.sans};border:1px solid ${T.edge};border-radius:${T.radius
 @container pieza (max-width:560px){
   .top{grid-template-columns:auto 1fr auto}.marca-txt{display:none}.modos{justify-self:center}
   .modos button{padding:${s(.55)} ${s(.8)};font-size:.76rem}
+  .monedas button{padding:${s(.3)} ${s(.45)};font-size:.66rem}
   .libro{left:${T.space};right:${T.space};top:${T.space};width:auto;display:flex;gap:${T.space}}.libro div{flex:1;flex-direction:column;gap:2px;border-top:1px solid var(--linea)}.libro dt{font-size:.55rem}.libro dd{font-size:.95rem}
   .aviso-sim{display:none}.capitulos{right:${T.space};bottom:${T.space}}
   .reloj span{padding:${s(.7)} ${s(.6)};flex-direction:column;gap:0}

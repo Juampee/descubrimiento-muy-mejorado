@@ -1,13 +1,14 @@
 import { CSS } from './estilos.js';
 import {
   CATEGORIAS, COLORES, PRODUCTOS, PRODUCTOS_POR_ID, BLACK_FRIDAY,
-  precioBF, euros, filtrar, redondear,
+  precioBF, formatoMoneda, MONEDAS, filtrar, redondear,
 } from './catalogo.js';
 import { ilustracion } from './arte.js';
 import { Globo, CIUDADES, MADRID } from './globo.js';
 
 export const EVT_CARRITO = 'ucjc:descubrimiento:anadir-al-carrito@1';
 export const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
+export const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
 
 /** presentacion-campus@1: se emite con ucjcCampus.emitir si el shell lo ofrece; si no, con window.dispatchEvent. */
 function emitir(nombre, detail) {
@@ -68,6 +69,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     this.colores = {};
     this.enBolsa = 0;
     this.modo = 'normal';
+    this.moneda = 'EUR';
     this.tarjetas = new Map();
     this.detalle = null;
     this.lineas = new Map(); // productoId -> { nombre, precio, cantidad } (lo enviado a Compra en esta visita)
@@ -83,6 +85,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     }
     if (this.getAttribute('modo') === 'black-friday') this.cambiarModo('bf', { sinCortina: true });
     else this._emitirCampana(); // al cargar se avisa del estado actual (contrato campana-cambiada@1)
+    this.cambiarMoneda(this.moneda, { emitirSiempre: true }); // moneda-cambiada@1 al cargar
     this._heroGiro = setInterval(() => this._rotarHero(), 3800);
   }
 
@@ -94,6 +97,27 @@ export class UcjcDescubrimiento extends HTMLElement {
   attributeChangedCallback(nombre, antes, ahora) {
     if (!this.shadowRoot || antes === ahora) return;
     this.cambiarModo(ahora === 'black-friday' ? 'bf' : 'normal');
+  }
+
+  /** Precio (siempre en euros en el catálogo) mostrado en la moneda elegida. */
+  fmt(eurosN) { return formatoMoneda(eurosN, this.moneda); }
+
+  /** moneda-cambiada@1: al cargar y al cambiar. Solo cambia lo que se ve; al carrito van euros. */
+  cambiarMoneda(moneda, { emitirSiempre = false } = {}) {
+    if (!MONEDAS[moneda]) return;
+    const cambia = moneda !== this.moneda;
+    this.moneda = moneda;
+    if (this.shadowRoot && cambia) {
+      this.$$('[data-moneda]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.moneda === moneda)));
+      PRODUCTOS.forEach((p) => this.tarjetas.set(p.id, this._crearTarjeta(p)));
+      this._pintarGrid(true);
+      const id = this.$('[data-hero-prod]')?.dataset.id;
+      if (id) this.$('[data-hero-precio]').textContent = this.fmt(PRODUCTOS_POR_ID[id].precio);
+      if (this.detalle) { const d = this.detalle; this.cerrarDetalle(true); this.abrirDetalle(d.id); }
+      if (this.modo === 'bf') { this._pararBF(); this._iniciarBF(); }
+      if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
+    }
+    if (cambia || emitirSiempre) emitir(EVT_MONEDA, { moneda, momento: new Date().toISOString() });
   }
 
   $(s) { return this.shadowRoot.querySelector(s); }
@@ -123,7 +147,10 @@ export class UcjcDescubrimiento extends HTMLElement {
           <button type="button" role="tab" data-modo="normal" aria-selected="true">Tienda</button>
           <button type="button" role="tab" data-modo="bf" aria-selected="false"><i class="led"></i>Black Friday</button>
         </div>
+        <div class="derecha">
+        <div class="monedas" role="group" aria-label="Moneda">${Object.entries(MONEDAS).map(([c, m]) => `<button type="button" data-moneda="${c}" aria-pressed="${c === 'EUR'}" title="${m.nombre}">${m.simbolo} ${c}</button>`).join('')}</div>
         <button type="button" class="bolsa" data-bolsa-ico data-mini aria-expanded="false" aria-controls="mini" aria-label="Ver lo añadido a la cesta">${ICONO.bolsa}<span data-bolsa>0</span></button>
+        </div>
         <div class="mini" id="mini" data-mini-panel hidden></div>
       </header>
 
@@ -142,7 +169,7 @@ export class UcjcDescubrimiento extends HTMLElement {
           <div class="hero-arte" data-hero>
             <div class="mancha"></div>
             <div class="hero-prod" data-hero-prod data-id="${destacado.id}">${ilustracion(destacado, 'granate')}</div>
-            <div class="flota f1"><b data-hero-nombre>${esc(destacado.nombre)}</b><small data-hero-precio>${euros(destacado.precio)}</small></div>
+            <div class="flota f1"><b data-hero-nombre>${esc(destacado.nombre)}</b><small data-hero-precio>${this.fmt(destacado.precio)}</small></div>
             <div class="flota f2">${estrellas(4.9)}<small>«La llevo a todas partes»</small></div>
           </div>
         </section>
@@ -203,6 +230,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     const t = e.target.closest('button, [data-abrir]');
     if (!t) return;
     const d = t.dataset;
+    if (d.moneda) return this.cambiarMoneda(d.moneda);
     if ('mini' in d) return this._alternarMini();
     if ('miniCerrar' in d) return this._alternarMini(false);
     if ('irCompra' in d) { this._alternarMini(false); return document.querySelector('ucjc-compra')?.scrollIntoView({ behavior: this.reducido ? 'auto' : 'smooth', block: 'start' }); }
@@ -250,7 +278,7 @@ export class UcjcDescubrimiento extends HTMLElement {
       </div></div>
       <div class="card-info">
         <div><h3>${esc(p.nombre)}</h3><p>${nombreCat(p.categoria)} · ${estrellas(p.valoracion)} <span class="n">(${p.resenas})</span></p></div>
-        <b class="precio">${euros(p.precio)}</b>
+        <b class="precio">${this.fmt(p.precio)}</b>
       </div>
       <div class="swatches" role="radiogroup" aria-label="Color">${p.colores.map((c) => `<button type="button" role="radio" data-id="${p.id}" data-color="${c}" aria-checked="${c === color}" aria-label="${COLORES[c].nombre}" title="${COLORES[c].nombre}" style="--c:${COLORES[c].fondo}"></button>`).join('')}<span class="color-nombre">${COLORES[color].nombre}</span></div>`;
     return a;
@@ -316,7 +344,7 @@ export class UcjcDescubrimiento extends HTMLElement {
       caja.dataset.id = sig;
       caja.innerHTML = ilustracion(p, p.colores[0]);
       this.$('[data-hero-nombre]').textContent = p.nombre;
-      this.$('[data-hero-precio]').textContent = euros(p.precio);
+      this.$('[data-hero-precio]').textContent = this.fmt(p.precio);
     };
     if (this.reducido || !caja.animate) return poner();
     caja.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-40px) rotate(-8deg) scale(.9)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => {
@@ -337,7 +365,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     n.textContent = this.enBolsa;
     if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
     this._volar(origen);
-    this._toast(`<b>Añadido</b> ${esc(detail.nombre)}${detail.cantidad > 1 ? ` × ${detail.cantidad}` : ''} · ${euros(detail.precio)}`);
+    this._toast(`<b>Añadido</b> ${esc(detail.nombre)}${detail.cantidad > 1 ? ` × ${detail.cantidad}` : ''} · ${this.fmt(detail.precio)}`);
     return detail;
   }
 
@@ -359,11 +387,11 @@ export class UcjcDescubrimiento extends HTMLElement {
       <div class="mini-cab"><b>Tu cesta</b><button type="button" class="mini-x" data-mini-cerrar aria-label="Cerrar">${ICONO.cerrar}</button></div>
       ${lineas.length ? `<ul class="mini-lista">${lineas.map(([id, l]) => {
         const p = PRODUCTOS_POR_ID[id];
-        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(l.nombre)}</b><small>${l.cantidad} × ${euros(l.precio)}</small></span><b>${euros(l.precio * l.cantidad)}</b></li>`;
+        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(l.nombre)}</b><small>${l.cantidad} × ${this.fmt(l.precio)}</small></span><b>${this.fmt(l.precio * l.cantidad)}</b></li>`;
       }).join('')}</ul>
-      <p class="mini-total"><span>Total añadido</span><b>${euros(total)}</b></p>` : '<p class="mini-vacio">Aún no has añadido nada.</p>'}
+      <p class="mini-total"><span>Total añadido</span><b>${this.fmt(total)}</b></p>` : '<p class="mini-vacio">Aún no has añadido nada.</p>'}
       ${hayCompra ? '<button type="button" class="btn primario mini-ir" data-ir-compra>Ir al carrito y pagar</button>' : ''}
-      <p class="mini-nota">El carrito, los cambios de cantidad y el pago están en Compra.</p>`;
+      <p class="mini-nota">${this.moneda !== 'EUR' ? 'Importes orientativos en ' + MONEDAS[this.moneda].nombre.toLowerCase() + '; el pedido se cobra en euros. ' : ''}El carrito y el pago están en Compra.</p>`;
   }
 
   _volar(origen) {
@@ -413,7 +441,7 @@ export class UcjcDescubrimiento extends HTMLElement {
           <p class="det-cat">${nombreCat(p.categoria)} · Producto oficial</p>
           <h2>${esc(p.nombre)}</h2>
           <p class="det-val">${estrellas(p.valoracion)} <b>${String(p.valoracion).replace('.', ',')}</b> <span>(${p.resenas} reseñas)</span></p>
-          <p class="det-precio">${euros(p.precio)}<small>IVA incluido · recogida gratis en campus</small></p>
+          <p class="det-precio">${this.fmt(p.precio)}<small>IVA incluido · recogida gratis en campus</small></p>
           <p class="det-desc">${esc(p.descripcion)}</p>
           <div class="det-bloque"><span class="det-et">Color · <b data-det-color-nombre>${COLORES[this.detalle.color].nombre}</b></span>
             <div class="swatches grandes">${p.colores.map((c) => `<button type="button" role="radio" data-det-color="${c}" aria-checked="${c === this.detalle.color}" aria-label="${COLORES[c].nombre}" style="--c:${COLORES[c].fondo}"></button>`).join('')}</div></div>
@@ -424,7 +452,7 @@ export class UcjcDescubrimiento extends HTMLElement {
           </div>
           <details class="det-acc" open><summary>Detalles</summary><ul>${p.detalles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
           <details class="det-acc"><summary>Envío y devoluciones</summary><p>Recogida gratis en cualquier campus en 24 h. Envío a domicilio en 48–72 h. Tienes 30 días para devolverlo.</p></details>
-          <div class="rel"><p class="det-et">Combina con</p><div class="rel-fila">${rel.map((r) => `<button type="button" class="rel-item" data-rel="${r.id}" style="--tinte:${COLORES[r.colores[0]].fondo}"><span class="arte">${ilustracion(r)}</span><small>${esc(r.nombre)}</small><b>${euros(r.precio)}</b></button>`).join('')}</div></div>
+          <div class="rel"><p class="det-et">Combina con</p><div class="rel-fila">${rel.map((r) => `<button type="button" class="rel-item" data-rel="${r.id}" style="--tinte:${COLORES[r.colores[0]].fondo}"><span class="arte">${ilustracion(r)}</span><small>${esc(r.nombre)}</small><b>${this.fmt(r.precio)}</b></button>`).join('')}</div></div>
         </div>
       </div>`;
     caja.hidden = false;
@@ -612,7 +640,7 @@ export class UcjcDescubrimiento extends HTMLElement {
       : `<button type="button" class="btn bf-btn" data-bf-anadir="${p.id}" data-desc="${desc}">Añadir a la cesta</button>`;
     return `<article class="oferta oferta-${tam}">
       <div class="oferta-arte"><span class="desc">−${desc} %</span><span class="arte">${ilustracion(p, color)}</span></div>
-      <div class="oferta-info"><h4>${esc(p.nombre)}</h4><p class="precios"><b>${euros(final)}</b><s>${euros(p.precio)}</s></p></div>
+      <div class="oferta-info"><h4>${esc(p.nombre)}</h4><p class="precios"><b>${this.fmt(final)}</b><s>${this.fmt(p.precio)}</s></p></div>
       ${tallas}
     </article>`;
   }
