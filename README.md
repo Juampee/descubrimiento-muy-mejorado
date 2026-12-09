@@ -4,6 +4,39 @@ Pieza **Descubrimiento** alternativa para la [Tienda UCJC](https://cesar-andress
 catálogo editorial con la identidad de la UCJC, transiciones en todo, y un **modo Black Friday** aparte
 con un globo en directo que se recorre haciendo scroll (inspirado en el *Live Globe* de Shopify).
 
+## Versión actual: v0.4.0
+
+`remote.js`: https://juampee.github.io/descubrimiento-muy-mejorado/v0.4.0/remote.js
+
+Shell `v0.3.16` · contratos `v0.2.16` · 35 tests (`npm test`).
+
+### Qué manda
+
+| Evento | Cuándo |
+| --- | --- |
+| `ucjc:descubrimiento:anadir-al-carrito@1` | Al añadir (tarjeta, ficha, Black Friday y «Vuelve a comprar»). |
+| `ucjc:descubrimiento:campana-cambiada@1` | Al cargar, y al encender y apagar el Black Friday. |
+| `ucjc:descubrimiento:moneda-cambiada@1` | Al cargar y al cambiar €/$/£. |
+| `ucjc:descubrimiento:seleccion-cambiada@1` `{ productoId, nombre, precio, momento }` | **Nuevo.** Al abrir la ficha de un producto; al cerrarla, el mismo mensaje con `productoId`, `nombre` y `precio` a `null`. El precio va en euros, igual que en el carrito. Rehacer la ficha por moneda o idioma no manda nada. |
+
+### Qué escucha y qué se ve (nuevo en v0.4.0)
+
+| Evento | Reacción visible |
+| --- | --- |
+| `ucjc:compra:carrito-cambiado@1` | **«En el carrito (2)»** en la tarjeta y en la ficha de cada producto del carrito; la bolsa y la mini cesta muestran lo que dice Compra. Al vaciarse, se quitan. |
+| `ucjc:identidad:preferencias-cambiadas@1` | Traduce el catálogo (textos, categorías, colores, nombres, descripciones y detalles) al inglés y vuelve al español, sin perder búsqueda, filtros, moneda ni cesta. Precios al estilo del idioma. En **compacta**, tarjetas más pequeñas y más juntas. |
+| `ucjc:compra:checkout-iniciado@1` | Aviso fijo **«Pago en curso · 2 productos · 39,98 €»** y pausa de «añadir» para no duplicar el pedido, hasta que el carrito se vacía, llega la lista de pedidos o se pulsa «Seguir comprando». |
+| `ucjc:datos:lista-pedidos-cambiada@1` | Bloque **«Vuelve a comprar»** con el último pedido y el total de pedidos. Si la pieza vio la cesta de ese pedido, enseña esos productos con «Añadir otra vez»; si no, los más repetidos. Desaparece al cerrar sesión. |
+
+### Tests
+
+`test/contratos.test.js` (16): campos exactos de la selección al abrir y al cerrar, sin selecciones de más al cambiar de moneda, precio en euros, marcas de carrito y bolsa, carrito vacío, traducción ida y vuelta conservando el estado (y el nombre de catálogo en el carrito), densidad, pausa durante el pago y «Seguir comprando», «Vuelve a comprar» con repetir pedido, lista vacía, campus sin colores a mano y desmontaje. Más `test/descubrimiento.test.js` (19).
+
+### Lo que no ha dado tiempo
+
+- Los textos del modo Black Friday (la historia del globo) siguen solo en español.
+- Idiomas: español e inglés (otro idioma usa inglés).
+
 ## Qué incluye
 
 **Tienda normal**
@@ -42,17 +75,19 @@ Antes (v0.1.0): 101 colores a mano, 7 declaraciones forzadas y tipografía propi
 | | |
 | --- | --- |
 | Custom element | `ucjc-descubrimiento` |
-| Export por defecto | `{ nombre: 'descubrimiento', version: '0.3.0' }` |
+| Export por defecto | `{ nombre: 'descubrimiento', version: '0.4.0' }` |
 | Emite | `ucjc:descubrimiento:anadir-al-carrito@1` con **solo** `productoId`, `nombre`, `precio`, `cantidad` |
 | Emite | `ucjc:descubrimiento:campana-cambiada@1` con **solo** `activa`, `codigo`, `etiqueta`, `momento` |
 | Emite | `ucjc:descubrimiento:moneda-cambiada@1` con **solo** `moneda` (`EUR`/`USD`/`GBP`) y `momento`, al cargar y al cambiar (v0.3.0) |
+| Emite | `ucjc:descubrimiento:seleccion-cambiada@1` con **solo** `productoId`, `nombre`, `precio`, `momento`: al abrir la ficha, y con los tres primeros a `null` al cerrarla (v0.4.0) |
+| Escucha | `carrito-cambiado@1`, `preferencias-cambiadas@1`, `checkout-iniciado@1`, `lista-pedidos-cambiada@1` (v0.4.0, ver arriba) |
 
 - Ids y precios `prod-101`…`prod-108` se mantienen; se añaden `prod-109`…`prod-114`.
 - El mismo producto viaja **siempre** con el mismo `productoId` y el mismo `nombre` de catálogo, para que Compra A y B lo traten igual (Compra B lo agrupa en una línea). Talla y color se eligen en la ficha pero no viajan: no están en el contrato.
 - En Black Friday, `precio` es el precio rebajado.
 - El selector de moneda (€/$/£) solo cambia lo que se ve; `precio` en el carrito va **siempre en euros**, como dice `anadir-al-carrito@1`.
 - Emite `ucjc:descubrimiento:campana-cambiada@1` (**firmado**) con `activa`, `codigo`, `etiqueta`, `momento`: al cargar la pieza, al encender y al apagar el Black Friday.
-- Emite con `ucjcCampus.emitir` si el shell lo ofrece (comprueba `ucjcCampus.version === '1'`); si no, con `window.dispatchEvent`. No pone listeners en `window`.
+- Emite con `ucjcCampus.emitir` y escucha con `ucjcCampus.escuchar` si el shell lo ofrece (comprueba `ucjcCampus.version === '1'`); si no, con `window`. `disconnectedCallback` quita todos los oyentes.
 
 ## Uso
 

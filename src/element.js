@@ -5,10 +5,17 @@ import {
 } from './catalogo.js';
 import { ilustracion } from './arte.js';
 import { Globo, CIUDADES, MADRID } from './globo.js';
+import { textos, esIngles } from './textos.js';
 
 export const EVT_CARRITO = 'ucjc:descubrimiento:anadir-al-carrito@1';
 export const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 export const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
+/** Contratos del 09/12 (v0.2.16). */
+export const EVT_SELECCION = 'ucjc:descubrimiento:seleccion-cambiada@1'; // lo manda Descubrimiento
+export const EVT_CARRITO_CAMBIADO = 'ucjc:compra:carrito-cambiado@1';
+export const EVT_PREFERENCIAS = 'ucjc:identidad:preferencias-cambiadas@1';
+export const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
+export const EVT_LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
 
 /** presentacion-campus@1: se emite con ucjcCampus.emitir si el shell lo ofrece; si no, con window.dispatchEvent. */
 function emitir(nombre, detail) {
@@ -16,21 +23,34 @@ function emitir(nombre, detail) {
   window.dispatchEvent(new CustomEvent(nombre, { detail }));
   return null;
 }
+function escuchar(nombre, fn) {
+  if (window.ucjcCampus?.version === '1') return window.ucjcCampus.escuchar(nombre, fn);
+  window.addEventListener(nombre, fn);
+  return () => window.removeEventListener(nombre, fn);
+}
 
 /** detail EXACTO de campana-cambiada@1 (firmado): activa, codigo, etiqueta, momento. */
 export function detalleCampana(activa) {
   return { activa: !!activa, codigo: BLACK_FRIDAY.codigo, etiqueta: BLACK_FRIDAY.etiqueta, momento: new Date().toISOString() };
 }
 
+/** detail EXACTO de seleccion-cambiada@1: productoId, nombre, precio (euros, como en el carrito) y momento; todo null al cerrar. */
+export function detalleSeleccion(producto) {
+  return producto
+    ? { productoId: producto.id, nombre: producto.nombre, precio: redondear(producto.precio), momento: new Date().toISOString() }
+    : { productoId: null, nombre: null, precio: null, momento: new Date().toISOString() };
+}
+
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const nombreCat = (id) => (CATEGORIAS.find((c) => c.id === id) || {}).nombre || id;
-const estrellas = (v) => `<span class="estrellas" style="--v:${(v / 5) * 100}%" aria-label="${String(v).replace('.', ',')} de 5">★★★★★</span>`;
 const azar = (a) => a[Math.floor(Math.random() * a.length)];
+const K_PEDIDOS = 'ucjc-descubrimiento:pedidos';
+const leer = (k) => { try { return JSON.parse(globalThis.localStorage?.getItem(k) || 'null'); } catch { return null; } };
+const escribir = (k, v) => { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 
 /**
  * Construye el detail EXACTO del contrato @1: productoId, nombre, precio, cantidad. Nada más.
  * Para que Compra A y B agrupen bien, el mismo producto viaja SIEMPRE con el mismo id y el mismo
- * nombre de catálogo (talla y color se eligen en la ficha pero no viajan: no están en el contrato).
+ * nombre de catálogo (talla, color e idioma se eligen aquí pero no viajan: no están en el contrato).
  */
 export function detalleCarrito(producto, { precio = producto.precio, cantidad = 1 } = {}) {
   return {
@@ -48,6 +68,8 @@ const ICONO = {
   mas: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   ok: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>',
   rayo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  candado: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  repetir: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg>',
 };
 
 const CAPITULOS = [
@@ -72,7 +94,11 @@ export class UcjcDescubrimiento extends HTMLElement {
     this.moneda = 'EUR';
     this.tarjetas = new Map();
     this.detalle = null;
-    this.lineas = new Map(); // productoId -> { nombre, precio, cantidad } (lo enviado a Compra en esta visita)
+    this.lineas = new Map(); // productoId -> { nombre, precio, cantidad } (lo que dice Compra con carrito-cambiado@1, o lo enviado)
+    this.prefs = { idioma: 'es', densidad: 'comoda' }; // preferencias-cambiadas@1
+    this.checkout = null;    // checkout-iniciado@1 { totalLineas, totalImporte, moneda }
+    this.lista = null;       // lista-pedidos-cambiada@1 { usuarioId, totalPedidos, ultimoPedidoId }
+    this._ultimasLineas = []; // última cesta con productos (para saber qué había en el pedido)
     this.reducido = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this._timers = [];
   }
@@ -81,8 +107,15 @@ export class UcjcDescubrimiento extends HTMLElement {
     if (window.ucjcCampus?.version !== '1') console.warn('[descubrimiento] sin campus: se usan los valores de reserva');
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
+      this._enlazarRaiz();
       this._montar();
     }
+    this._bajas = [
+      escuchar(EVT_CARRITO_CAMBIADO, (e) => this._recibirCarrito(e.detail)),
+      escuchar(EVT_PREFERENCIAS, (e) => this._recibirPreferencias(e.detail)),
+      escuchar(EVT_CHECKOUT, (e) => this._recibirCheckout(e.detail)),
+      escuchar(EVT_LISTA, (e) => this._recibirLista(e.detail)),
+    ];
     if (this.getAttribute('modo') === 'black-friday') this.cambiarModo('bf', { sinCortina: true });
     else this._emitirCampana(); // al cargar se avisa del estado actual (contrato campana-cambiada@1)
     this.cambiarMoneda(this.moneda, { emitirSiempre: true }); // moneda-cambiada@1 al cargar
@@ -92,6 +125,8 @@ export class UcjcDescubrimiento extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._heroGiro);
     this._pararBF();
+    (this._bajas || []).forEach((baja) => baja());
+    this._bajas = [];
   }
 
   attributeChangedCallback(nombre, antes, ahora) {
@@ -99,8 +134,15 @@ export class UcjcDescubrimiento extends HTMLElement {
     this.cambiarModo(ahora === 'black-friday' ? 'bf' : 'normal');
   }
 
-  /** Precio (siempre en euros en el catálogo) mostrado en la moneda elegida. */
-  fmt(eurosN) { return formatoMoneda(eurosN, this.moneda); }
+  get t() { return textos(this.prefs.idioma); }
+  get _en() { return esIngles(this.prefs.idioma); }
+  nombreDe(p) { return this._en ? p.en.nombre : p.nombre; }
+  _cat(id) { return this.t.cat[id] || id; }
+  _color(c) { return this.t.colores[c] || COLORES[c].nombre; }
+  _estrellas(v) { return `<span class="estrellas" style="--v:${(v / 5) * 100}%" aria-label="${esc(this.t.deCinco(this._en ? v : String(v).replace('.', ',')))}">★★★★★</span>`; }
+
+  /** Precio (siempre en euros en el catálogo) mostrado en la moneda elegida y al estilo del idioma. */
+  fmt(eurosN) { return formatoMoneda(eurosN, this.moneda, this.prefs.idioma); }
 
   /** moneda-cambiada@1: al cargar y al cambiar. Solo cambia lo que se ve; al carrito van euros. */
   cambiarMoneda(moneda, { emitirSiempre = false } = {}) {
@@ -109,15 +151,21 @@ export class UcjcDescubrimiento extends HTMLElement {
     this.moneda = moneda;
     if (this.shadowRoot && cambia) {
       this.$$('[data-moneda]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.moneda === moneda)));
-      PRODUCTOS.forEach((p) => this.tarjetas.set(p.id, this._crearTarjeta(p)));
-      this._pintarGrid(true);
-      const id = this.$('[data-hero-prod]')?.dataset.id;
-      if (id) this.$('[data-hero-precio]').textContent = this.fmt(PRODUCTOS_POR_ID[id].precio);
-      if (this.detalle) { const d = this.detalle; this.cerrarDetalle(true); this.abrirDetalle(d.id); }
-      if (this.modo === 'bf') { this._pararBF(); this._iniciarBF(); }
-      if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
+      this._refrescarPrecios();
     }
     if (cambia || emitirSiempre) emitir(EVT_MONEDA, { moneda, momento: new Date().toISOString() });
+  }
+
+  _refrescarPrecios() {
+    PRODUCTOS.forEach((p) => this.tarjetas.set(p.id, this._crearTarjeta(p)));
+    this._pintarGrid(true);
+    this._marcarCarrito();
+    const id = this.$('[data-hero-prod]')?.dataset.id;
+    if (id) this.$('[data-hero-precio]').textContent = this.fmt(PRODUCTOS_POR_ID[id].precio);
+    if (this.detalle) { const d = this.detalle; this.cerrarDetalle(true, { silencio: true }); this.abrirDetalle(d.id, null, { silencio: true }); }
+    if (this.modo === 'bf') { this._pararBF(); this._iniciarBF(); }
+    if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
+    this._pintarAvisos();
   }
 
   $(s) { return this.shadowRoot.querySelector(s); }
@@ -134,85 +182,142 @@ export class UcjcDescubrimiento extends HTMLElement {
     emitir(EVT_CAMPANA, detalleCampana(this.modo === 'bf'));
   }
 
+  /** carrito-cambiado@1: «En el carrito (2)» en las tarjetas, contador de la bolsa y mini cesta con lo que dice Compra. */
+  _recibirCarrito(d = {}) {
+    const lineas = Array.isArray(d.lineas) ? d.lineas : [];
+    this.lineas = new Map(lineas.filter((l) => l && l.productoId).map((l) => [String(l.productoId), { nombre: String(l.nombre ?? l.productoId), precio: Number(l.precio) || 0, cantidad: Math.max(0, Number(l.cantidad) || 0) }]));
+    this.enBolsa = Number(d.totalLineas) || [...this.lineas.values()].reduce((t, l) => t + l.cantidad, 0);
+    if (this.lineas.size) this._ultimasLineas = lineas.map((l) => ({ productoId: String(l.productoId), nombre: String(l.nombre ?? ''), precio: Number(l.precio) || 0, cantidad: Number(l.cantidad) || 1 }));
+    if (!this.enBolsa) this.checkout = null; // carrito vacío: el pago terminó o se canceló
+    if (!this.shadowRoot) return;
+    const n = this.$('[data-bolsa]');
+    if (n) n.textContent = this.enBolsa;
+    this._marcarCarrito();
+    if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
+    this._pintarAvisos();
+  }
+
+  /** preferencias-cambiadas@1: traduce los textos del catálogo y junta las tarjetas en modo compacto. */
+  _recibirPreferencias(d = {}) {
+    const idioma = String(d.idioma || 'es').slice(0, 8);
+    const densidad = d.densidad === 'compacta' ? 'compacta' : 'comoda';
+    const cambiaIdioma = idioma !== this.prefs.idioma;
+    this.prefs = { idioma, densidad };
+    this.setAttribute('lang', idioma);
+    this.toggleAttribute('data-compacta', densidad === 'compacta');
+    if (cambiaIdioma && this.shadowRoot) this._rehacer();
+  }
+
+  /** checkout-iniciado@1: aviso de pago en curso y pausa de «añadir» para no duplicar. */
+  _recibirCheckout(d = {}) {
+    const n = Number(d.totalLineas) || 0;
+    if (n < 1) return; // el contrato nunca lo manda con el carrito vacío
+    this.checkout = { totalLineas: n, totalImporte: Number(d.totalImporte) || 0, moneda: MONEDAS[d.moneda] ? d.moneda : 'EUR' };
+    if (this.shadowRoot) this._pintarAvisos();
+  }
+
+  /** lista-pedidos-cambiada@1: bloque «Vuelve a comprar» con el último pedido. */
+  _recibirLista(d = {}) {
+    const antes = this.lista?.ultimoPedidoId;
+    this.lista = d.usuarioId && Number(d.totalPedidos) > 0 ? { usuarioId: String(d.usuarioId), totalPedidos: Number(d.totalPedidos), ultimoPedidoId: d.ultimoPedidoId ? String(d.ultimoPedidoId) : null } : null;
+    // Un pedido nuevo: se recuerda qué había en la cesta para poder repetirlo.
+    if (this.lista?.ultimoPedidoId && this.lista.ultimoPedidoId !== antes && this._ultimasLineas.length) {
+      const guardados = leer(K_PEDIDOS) || {};
+      if (!guardados[this.lista.ultimoPedidoId]) {
+        guardados[this.lista.ultimoPedidoId] = this._ultimasLineas;
+        escribir(K_PEDIDOS, guardados);
+      }
+    }
+    if (this.lista) this.checkout = null; // el pedido ya está en «Mis pedidos»
+    if (this.shadowRoot) this._pintarAvisos();
+  }
+
   /* ------------------------------------------------------------------ montaje */
 
+  /** Oyentes de la raíz: se ponen una sola vez (el contenido se puede rehacer al cambiar de idioma). */
+  _enlazarRaiz() {
+    this.shadowRoot.addEventListener('click', (e) => this._clic(e));
+    this.shadowRoot.addEventListener('pointerdown', (e) => {
+      const panel = this.$('[data-mini-panel]');
+      if (panel && !panel.hidden && !e.target.closest('[data-mini-panel], [data-mini]')) this._alternarMini(false);
+    });
+    this.shadowRoot.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !e.target.closest?.('input,select,textarea')) { e.preventDefault(); this.$('[data-buscar]')?.focus(); }
+      if (e.key === 'Escape' && this.detalle) this.cerrarDetalle();
+      if (e.key === 'Escape' && this.$('[data-mini-panel]') && !this.$('[data-mini-panel]').hidden) this._alternarMini(false);
+    });
+  }
+
   _montar() {
+    const t = this.t;
     const destacado = PRODUCTOS_POR_ID['prod-102'];
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
-    <div class="d" data-modo="normal" data-reducido="${this.reducido}">
+    <div class="d" data-modo="${this.modo}" data-reducido="${this.reducido}">
       <header class="top">
-        <div class="marca"><span class="sello">UCJC</span><span class="marca-txt">Tienda <b>Descubrimiento</b></span></div>
-        <div class="modos" role="tablist" aria-label="Modo de la tienda">
+        <div class="marca"><span class="sello">UCJC</span><span class="marca-txt">${this._en ? 'Store' : 'Tienda'} <b>${this._en ? 'Discovery' : 'Descubrimiento'}</b></span></div>
+        <div class="modos" role="tablist" aria-label="${esc(t.modoTienda)}">
           <span class="pildora" aria-hidden="true"></span>
-          <button type="button" role="tab" data-modo="normal" aria-selected="true">Tienda</button>
-          <button type="button" role="tab" data-modo="bf" aria-selected="false"><i class="led"></i>Black Friday</button>
+          <button type="button" role="tab" data-modo="normal" aria-selected="${this.modo === 'normal'}">${esc(t.tienda)}</button>
+          <button type="button" role="tab" data-modo="bf" aria-selected="${this.modo === 'bf'}"><i class="led"></i>Black Friday</button>
         </div>
         <div class="derecha">
-        <div class="monedas" role="group" aria-label="Moneda">${Object.entries(MONEDAS).map(([c, m]) => `<button type="button" data-moneda="${c}" aria-pressed="${c === 'EUR'}" title="${m.nombre}">${m.simbolo} ${c}</button>`).join('')}</div>
-        <button type="button" class="bolsa" data-bolsa-ico data-mini aria-expanded="false" aria-controls="mini" aria-label="Ver lo añadido a la cesta">${ICONO.bolsa}<span data-bolsa>0</span></button>
+        <div class="monedas" role="group" aria-label="${esc(t.moneda)}">${Object.entries(MONEDAS).map(([c, m]) => `<button type="button" data-moneda="${c}" aria-pressed="${c === this.moneda}" title="${m.nombre}">${m.simbolo} ${c}</button>`).join('')}</div>
+        <button type="button" class="bolsa" data-bolsa-ico data-mini aria-expanded="false" aria-controls="mini" aria-label="${esc(t.verCesta)}">${ICONO.bolsa}<span data-bolsa>${this.enBolsa}</span></button>
         </div>
         <div class="mini" id="mini" data-mini-panel hidden></div>
       </header>
+      <div class="aviso-pago" data-aviso-pago role="status" hidden></div>
 
-      <div class="vista vista-normal">
+      <div class="vista vista-normal"${this.modo === 'bf' ? ' hidden' : ''}>
         <section class="hero">
           <div class="hero-txt">
-            <p class="eyebrow"><span></span>Colección Campus · 26/27</p>
-            <h1>Lo que se lleva<br>en el <em>campus</em>.</h1>
-            <p class="lead">Ropa, material y regalos oficiales de la UCJC. Diseñados para el día a día en Villafranca, Almagro y Castellana.</p>
+            <p class="eyebrow"><span></span>${esc(t.eyebrow)}</p>
+            <h1>${t.h1}</h1>
+            <p class="lead">${esc(t.lead)}</p>
             <div class="hero-cta">
-              <button type="button" class="btn primario" data-ir-catalogo>Ver colección</button>
-              <button type="button" class="btn fantasma" data-modo="bf"><i class="led"></i>Black Friday · 27 nov</button>
+              <button type="button" class="btn primario" data-ir-catalogo>${esc(t.verColeccion)}</button>
+              <button type="button" class="btn fantasma" data-modo="bf"><i class="led"></i>${esc(t.bfFecha)}</button>
             </div>
-            <dl class="cifras"><div><dt>4,8</dt><dd>${estrellas(4.8)} 1.600 reseñas</dd></div><div><dt>24 h</dt><dd>Recogida en campus</dd></div><div><dt>30 días</dt><dd>Devolución gratis</dd></div></dl>
+            <dl class="cifras"><div><dt>${this._en ? '4.8' : '4,8'}</dt><dd>${this._estrellas(4.8)} ${esc(t.resenas)}</dd></div><div><dt>24 h</dt><dd>${esc(t.recogida)}</dd></div><div><dt>${this._en ? '30 days' : '30 días'}</dt><dd>${esc(t.devolucion)}</dd></div></dl>
           </div>
           <div class="hero-arte" data-hero>
             <div class="mancha"></div>
             <div class="hero-prod" data-hero-prod data-id="${destacado.id}">${ilustracion(destacado, 'granate')}</div>
-            <div class="flota f1"><b data-hero-nombre>${esc(destacado.nombre)}</b><small data-hero-precio>${this.fmt(destacado.precio)}</small></div>
-            <div class="flota f2">${estrellas(4.9)}<small>«La llevo a todas partes»</small></div>
+            <div class="flota f1"><b data-hero-nombre>${esc(this.nombreDe(destacado))}</b><small data-hero-precio>${this.fmt(destacado.precio)}</small></div>
+            <div class="flota f2">${this._estrellas(4.9)}<small>${esc(t.cita)}</small></div>
           </div>
         </section>
 
-        <div class="cinta" aria-hidden="true"><div class="cinta-pista">${Array(2).fill(['Envío gratis al campus', 'Recogida en 24 h', 'Devoluciones en 30 días', 'Producto oficial UCJC', 'Algodón orgánico', 'Ediciones limitadas']
-          .map((t) => `<span>${t}</span><i>✦</i>`).join('')).join('')}</div></div>
+        <div class="cinta" aria-hidden="true"><div class="cinta-pista">${Array(2).fill(t.cinta
+          .map((x) => `<span>${esc(x)}</span><i>✦</i>`).join('')).join('')}</div></div>
+
+        <section class="vuelve" data-vuelve hidden></section>
 
         <section class="catalogo" data-catalogo>
           <div class="barra">
-            <label class="buscador">${ICONO.lupa}<input type="search" placeholder="Busca sudaderas, tazas, mochilas…" aria-label="Buscar productos" data-buscar><kbd>/</kbd></label>
-            <div class="cats" role="tablist" aria-label="Categorías">
+            <label class="buscador">${ICONO.lupa}<input type="search" placeholder="${esc(t.buscarPh)}" aria-label="${esc(t.buscar)}" data-buscar value="${esc(this.estado.texto)}"><kbd>/</kbd></label>
+            <div class="cats" role="tablist" aria-label="${esc(t.categorias)}">
               <span class="cats-ind" aria-hidden="true"></span>
-              ${CATEGORIAS.map((c) => `<button type="button" role="tab" data-cat="${c.id}" aria-selected="${c.id === 'todo'}">${c.nombre}<sup>${c.id === 'todo' ? PRODUCTOS.length : PRODUCTOS.filter((p) => p.categoria === c.id).length}</sup></button>`).join('')}
+              ${CATEGORIAS.map((c) => `<button type="button" role="tab" data-cat="${c.id}" aria-selected="${c.id === this.estado.categoria}">${esc(this._cat(c.id))}<sup>${c.id === 'todo' ? PRODUCTOS.length : PRODUCTOS.filter((p) => p.categoria === c.id).length}</sup></button>`).join('')}
             </div>
-            <label class="orden"><span>Ordenar</span><select data-orden aria-label="Ordenar productos">
-              <option value="destacados">Destacados</option><option value="precio-asc">Precio: menor a mayor</option>
-              <option value="precio-desc">Precio: mayor a menor</option><option value="valoracion">Mejor valorados</option></select></label>
+            <label class="orden"><span>${esc(t.ordenar)}</span><select data-orden aria-label="${esc(t.ordenarAria)}">
+              ${[['destacados', t.destacados], ['precio-asc', t.precioAsc], ['precio-desc', t.precioDesc], ['valoracion', t.valoracion]].map(([v, x]) => `<option value="${v}"${v === this.estado.orden ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
           </div>
           <p class="resultado" data-resultado aria-live="polite"></p>
           <div class="grid" data-grid></div>
-          <div class="vacio" data-vacio hidden><b>Nada por aquí.</b><span>Prueba con otra palabra o mira toda la colección.</span><button type="button" class="btn fantasma" data-reset>Ver todo</button></div>
+          <div class="vacio" data-vacio hidden><b>${esc(t.nadaTit)}</b><span>${esc(t.nadaTxt)}</span><button type="button" class="btn fantasma" data-reset>${esc(t.verTodo)}</button></div>
         </section>
       </div>
 
-      <div class="vista vista-bf" data-vista-bf hidden></div>
+      <div class="vista vista-bf" data-vista-bf${this.modo === 'bf' ? '' : ' hidden'}></div>
       <div class="cortina" aria-hidden="true"><span>Black Friday</span></div>
       <div class="detalle" data-detalle hidden></div>
       <div class="toast" role="status" data-toast></div>
     </div>`;
 
-    this.shadowRoot.addEventListener('click', (e) => this._clic(e));
-    this.shadowRoot.addEventListener('pointerdown', (e) => {
-      const panel = this.$('[data-mini-panel]');
-      if (!panel.hidden && !e.target.closest('[data-mini-panel], [data-mini]')) this._alternarMini(false);
-    });
     this.$('[data-buscar]').addEventListener('input', (e) => { this.estado.texto = e.target.value; this._pintarGrid(); });
     this.$('[data-orden]').addEventListener('change', (e) => { this.estado.orden = e.target.value; this._pintarGrid(); });
     this.$('[data-buscar]').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; this.estado.texto = ''; this._pintarGrid(); } });
-    this.shadowRoot.addEventListener('keydown', (e) => {
-      if (e.key === '/' && !e.target.closest?.('input,select,textarea')) { e.preventDefault(); this.$('[data-buscar]').focus(); }
-      if (e.key === 'Escape' && this.detalle) this.cerrarDetalle();
-      if (e.key === 'Escape' && !this.$('[data-mini-panel]').hidden) this._alternarMini(false);
-    });
     this.$('.d').addEventListener('pointermove', (e) => {
       if (this.modo !== 'bf') return;
       const r = this.$('.d').getBoundingClientRect();
@@ -221,7 +326,20 @@ export class UcjcDescubrimiento extends HTMLElement {
     });
     PRODUCTOS.forEach((p) => this.tarjetas.set(p.id, this._crearTarjeta(p)));
     this._pintarGrid(true);
+    this._marcarCarrito();
+    this._pintarAvisos();
     requestAnimationFrame(() => this._moverIndicadores());
+  }
+
+  /** Vuelve a montar la pieza en otro idioma conservando búsqueda, filtros, moneda, modo y cesta. */
+  _rehacer() {
+    const detalle = this.detalle?.id;
+    const bf = this.modo === 'bf';
+    if (bf) this._pararBF();
+    this.detalle = null;
+    this._montar();
+    if (bf) this._iniciarBF();
+    if (detalle) this.abrirDetalle(detalle, null, { silencio: true });
   }
 
   /* -------------------------------------------------------------------- clics */
@@ -234,6 +352,9 @@ export class UcjcDescubrimiento extends HTMLElement {
     if ('mini' in d) return this._alternarMini();
     if ('miniCerrar' in d) return this._alternarMini(false);
     if ('irCompra' in d) { this._alternarMini(false); return document.querySelector('ucjc-compra')?.scrollIntoView({ behavior: this.reducido ? 'auto' : 'smooth', block: 'start' }); }
+    if ('irPedidos' in d) return document.querySelector('ucjc-pedidos')?.scrollIntoView({ behavior: this.reducido ? 'auto' : 'smooth', block: 'start' });
+    if ('seguir' in d) { this.checkout = null; return this._pintarAvisos(); }
+    if (d.repetir) { const p = PRODUCTOS_POR_ID[d.repetir]; return p && this.anadir(p, { cantidad: Number(d.cantidad) || 1 }, t.querySelector('.arte')); }
     if (d.modo) return this.cambiarModo(d.modo);
     if (d.cat) { this.estado.categoria = d.cat; this.$$('[data-cat]').forEach((b) => b.setAttribute('aria-selected', String(b === t))); this._moverIndicadores(); return this._pintarGrid(); }
     if ('reset' in d) { this.estado = { categoria: 'todo', texto: '', orden: 'destacados' }; this.$('[data-buscar]').value = ''; this.$('[data-orden]').value = 'destacados'; this.$$('[data-cat]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.cat === 'todo'))); this._moverIndicadores(); return this._pintarGrid(); }
@@ -251,7 +372,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     if (d.detTalla) { this.detalle.talla = d.detTalla; this.$$('[data-det-talla]').forEach((b) => b.setAttribute('aria-pressed', String(b === t))); this.$('[data-det-aviso]').textContent = ''; return; }
     if (d.detCant) { this.detalle.cantidad = Math.max(1, Math.min(9, this.detalle.cantidad + Number(d.detCant))); this.$('[data-det-num]').textContent = this.detalle.cantidad; return; }
     if ('detAnadir' in d) return this._anadirDesdeDetalle(t);
-    if (d.rel) { this.cerrarDetalle(true); return setTimeout(() => this.abrirDetalle(d.rel, this.tarjetas.get(d.rel)?.querySelector('.arte')), this.reducido ? 0 : 260); }
+    if (d.rel) { this.cerrarDetalle(true, { silencio: true }); return setTimeout(() => this.abrirDetalle(d.rel, this.tarjetas.get(d.rel)?.querySelector('.arte')), this.reducido ? 0 : 260); }
     if (d.bfAnadir) return this._anadirBF(t);
     if (d.ir != null) return this._irCapitulo(Number(d.ir));
     if ('misterio' in d) return this._abrirMisterio(t);
@@ -260,28 +381,44 @@ export class UcjcDescubrimiento extends HTMLElement {
   /* ---------------------------------------------------------------- catálogo */
 
   _crearTarjeta(p) {
+    const t = this.t;
     const color = this.colores[p.id] || p.colores[0];
     this.colores[p.id] = color;
+    const etiqueta = this._en ? p.en.etiqueta : p.etiqueta;
     const a = document.createElement('article');
     a.className = 'card';
     a.dataset.id = p.id;
     a.style.setProperty('--tinte', COLORES[color].fondo);
     a.innerHTML = `
-      <div class="card-visual"><button type="button" class="card-media" data-abrir="${p.id}" aria-label="Ver ${esc(p.nombre)}">
-        ${p.etiqueta ? `<span class="tag">${esc(p.etiqueta)}</span>` : ''}
+      <div class="card-visual"><button type="button" class="card-media" data-abrir="${p.id}" aria-label="${esc(t.ver(this.nombreDe(p)))}">
+        ${etiqueta ? `<span class="tag">${esc(etiqueta)}</span>` : ''}
+        <span class="en-carrito" data-en-carrito hidden></span>
         <span class="arte">${ilustracion(p, color)}</span>
-        <span class="ver">Ver producto →</span>
+        <span class="ver">${esc(t.verProducto)}</span>
       </button>
       <div class="quick">
-        <button type="button" class="quick-btn" data-quick="${p.id}">${ICONO.mas}<span>${p.tallas.length ? 'Añadir rápido' : 'Añadir'}</span></button>
-        ${p.tallas.length ? `<div class="quick-tallas" role="group" aria-label="Elige talla">${p.tallas.map((t) => `<button type="button" data-quick="${p.id}" data-talla="${t}">${t}</button>`).join('')}</div>` : ''}
+        <button type="button" class="quick-btn" data-quick="${p.id}">${ICONO.mas}<span>${esc(p.tallas.length ? t.anadirRapido : t.anadir)}</span></button>
+        ${p.tallas.length ? `<div class="quick-tallas" role="group" aria-label="${esc(t.eligeTalla)}">${p.tallas.map((x) => `<button type="button" data-quick="${p.id}" data-talla="${x}">${x}</button>`).join('')}</div>` : ''}
       </div></div>
       <div class="card-info">
-        <div><h3>${esc(p.nombre)}</h3><p>${nombreCat(p.categoria)} · ${estrellas(p.valoracion)} <span class="n">(${p.resenas})</span></p></div>
+        <div><h3>${esc(this.nombreDe(p))}</h3><p>${esc(this._cat(p.categoria))} · ${this._estrellas(p.valoracion)} <span class="n">(${p.resenas})</span></p></div>
         <b class="precio">${this.fmt(p.precio)}</b>
       </div>
-      <div class="swatches" role="radiogroup" aria-label="Color">${p.colores.map((c) => `<button type="button" role="radio" data-id="${p.id}" data-color="${c}" aria-checked="${c === color}" aria-label="${COLORES[c].nombre}" title="${COLORES[c].nombre}" style="--c:${COLORES[c].fondo}"></button>`).join('')}<span class="color-nombre">${COLORES[color].nombre}</span></div>`;
+      <div class="swatches" role="radiogroup" aria-label="${esc(t.color)}">${p.colores.map((c) => `<button type="button" role="radio" data-id="${p.id}" data-color="${c}" aria-checked="${c === color}" aria-label="${esc(this._color(c))}" title="${esc(this._color(c))}" style="--c:${COLORES[c].fondo}"></button>`).join('')}<span class="color-nombre">${esc(this._color(color))}</span></div>`;
     return a;
+  }
+
+  /** «En el carrito (n)» en las tarjetas de los productos que Compra dice que están en el carrito. */
+  _marcarCarrito() {
+    this.tarjetas.forEach((card, id) => {
+      const l = this.lineas.get(id);
+      const marca = card.querySelector('[data-en-carrito]');
+      if (!marca) return;
+      const n = l ? l.cantidad : 0;
+      marca.hidden = !n;
+      marca.textContent = n ? this.t.enCarrito(n) : '';
+      card.classList.toggle('en-cesta', !!n);
+    });
   }
 
   _cambiarColor(id, color) {
@@ -290,7 +427,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     const p = PRODUCTOS_POR_ID[id];
     card.style.setProperty('--tinte', COLORES[color].fondo);
     card.querySelectorAll('[data-color]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.color === color)));
-    card.querySelector('.color-nombre').textContent = COLORES[color].nombre;
+    card.querySelector('.color-nombre').textContent = this._color(color);
     const arte = card.querySelector('.arte');
     if (this.reducido || !arte.animate) { arte.innerHTML = ilustracion(p, color); return; }
     arte.animate([{ opacity: 1, transform: 'scale(1) rotate(0)' }, { opacity: 0, transform: 'scale(.86) rotate(-6deg)' }], { duration: 160, easing: 'ease-in' }).onfinish = () => {
@@ -307,7 +444,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     grid.replaceChildren(...lista.map((p) => this.tarjetas.get(p.id)));
     this.$('[data-vacio]').hidden = lista.length > 0;
     const q = this.estado.texto.trim();
-    this.$('[data-resultado]').textContent = `${lista.length} ${lista.length === 1 ? 'producto' : 'productos'}${q ? ` para «${q}»` : ''}${this.estado.categoria !== 'todo' ? ` en ${nombreCat(this.estado.categoria)}` : ''}`;
+    this.$('[data-resultado]').textContent = this.t.resultado(lista.length, q, this.estado.categoria !== 'todo' ? this._cat(this.estado.categoria) : '');
     if (this.reducido || !grid.animate) return;
     lista.forEach((p, i) => {
       const el = this.tarjetas.get(p.id);
@@ -343,7 +480,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     const poner = () => {
       caja.dataset.id = sig;
       caja.innerHTML = ilustracion(p, p.colores[0]);
-      this.$('[data-hero-nombre]').textContent = p.nombre;
+      this.$('[data-hero-nombre]').textContent = this.nombreDe(p);
       this.$('[data-hero-precio]').textContent = this.fmt(p.precio);
     };
     if (this.reducido || !caja.animate) return poner();
@@ -353,9 +490,41 @@ export class UcjcDescubrimiento extends HTMLElement {
     };
   }
 
+  /* ------------------------------------------------- avisos de los contratos nuevos */
+
+  _pintarAvisos() {
+    const t = this.t;
+    const caja = this.$('[data-aviso-pago]');
+    if (caja) {
+      caja.hidden = !this.checkout;
+      caja.innerHTML = this.checkout
+        ? `<span class="aviso-ico">${ICONO.candado}</span><div><b>${esc(t.pagoTit)}</b><small>${esc(t.pagoTxt(this.checkout.totalLineas, formatoMoneda(this.checkout.totalImporte / (MONEDAS[this.checkout.moneda]?.tasa || 1), this.checkout.moneda, this.prefs.idioma)))}</small></div><button type="button" class="btn fantasma" data-seguir>${esc(t.seguir)}</button>`
+        : '';
+      this.$('.d')?.classList.toggle('pagando', !!this.checkout);
+    }
+    const vuelve = this.$('[data-vuelve]');
+    if (!vuelve) return;
+    if (!this.lista) { vuelve.hidden = true; vuelve.innerHTML = ''; return; }
+    const guardadas = (leer(K_PEDIDOS) || {})[this.lista.ultimoPedidoId] || null;
+    const items = (guardadas && guardadas.length ? guardadas : ['prod-102', 'prod-101', 'prod-110'].map((id) => ({ productoId: id, cantidad: 1 })))
+      .map((l) => ({ p: PRODUCTOS_POR_ID[l.productoId], cantidad: l.cantidad || 1 })).filter((x) => x.p).slice(0, 4);
+    vuelve.hidden = false;
+    vuelve.innerHTML = `
+      <div class="vuelve-cab"><span class="vuelve-ico">${ICONO.repetir}</span><div><h2>${esc(t.vuelve)}</h2>
+        <p>${esc(t.ultimoPedido(this.lista.ultimoPedidoId || '—', this.lista.totalPedidos))} ${esc(guardadas ? t.ultimoCon : t.sugerencias)}</p></div>
+        ${document.querySelector('ucjc-pedidos') ? `<button type="button" class="btn fantasma" data-ir-pedidos>${esc(t.verPedidos)}</button>` : ''}</div>
+      <div class="vuelve-fila">${items.map(({ p, cantidad }) => `<button type="button" class="vuelve-item" data-repetir="${p.id}" data-cantidad="${cantidad}" style="--tinte:${COLORES[p.colores[0]].fondo}"><span class="arte">${ilustracion(p)}</span><span class="vuelve-txt"><b>${esc(this.nombreDe(p))}</b><small>${cantidad > 1 ? `${cantidad} × ` : ''}${this.fmt(p.precio)}</small></span><span class="vuelve-mas">${ICONO.mas}${esc(t.repetir)}</span></button>`).join('')}</div>`;
+  }
+
   /* -------------------------------------------------------------- añadir */
 
   anadir(producto, { precio = producto.precio, cantidad = 1 } = {}, origen = null) {
+    if (this.checkout) {
+      // checkout-iniciado@1: con un pago en curso no se añade nada (evita duplicados).
+      this._toast(esc(this.t.pausa), true);
+      this.$('[data-aviso-pago]')?.animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 320 });
+      return null;
+    }
     const detail = detalleCarrito(producto, { precio, cantidad });
     this._emitirCarrito(detail);
     this.enBolsa += detail.cantidad;
@@ -363,9 +532,10 @@ export class UcjcDescubrimiento extends HTMLElement {
     if (l) l.cantidad += detail.cantidad; else this.lineas.set(detail.productoId, { nombre: detail.nombre, precio: detail.precio, cantidad: detail.cantidad });
     const n = this.$('[data-bolsa]');
     n.textContent = this.enBolsa;
+    this._marcarCarrito();
     if (!this.$('[data-mini-panel]').hidden) this._pintarMini();
     this._volar(origen);
-    this._toast(`<b>Añadido</b> ${esc(detail.nombre)}${detail.cantidad > 1 ? ` × ${detail.cantidad}` : ''} · ${this.fmt(detail.precio)}`);
+    this._toast(`<b>${esc(this.t.anadido)}</b> ${esc(this.nombreDe(producto))}${detail.cantidad > 1 ? ` × ${detail.cantidad}` : ''} · ${this.fmt(detail.precio)}`);
     return detail;
   }
 
@@ -380,18 +550,19 @@ export class UcjcDescubrimiento extends HTMLElement {
   }
 
   _pintarMini() {
-    const lineas = [...this.lineas.entries()];
-    const total = lineas.reduce((t, [, l]) => t + l.precio * l.cantidad, 0);
+    const t = this.t;
+    const lineas = [...this.lineas.entries()].filter(([, l]) => l.cantidad > 0);
+    const total = lineas.reduce((s, [, l]) => s + l.precio * l.cantidad, 0);
     const hayCompra = !!document.querySelector('ucjc-compra');
     this.$('[data-mini-panel]').innerHTML = `
-      <div class="mini-cab"><b>Tu cesta</b><button type="button" class="mini-x" data-mini-cerrar aria-label="Cerrar">${ICONO.cerrar}</button></div>
+      <div class="mini-cab"><b>${esc(t.cesta)}</b><button type="button" class="mini-x" data-mini-cerrar aria-label="${esc(t.cerrar)}">${ICONO.cerrar}</button></div>
       ${lineas.length ? `<ul class="mini-lista">${lineas.map(([id, l]) => {
         const p = PRODUCTOS_POR_ID[id];
-        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(l.nombre)}</b><small>${l.cantidad} × ${this.fmt(l.precio)}</small></span><b>${this.fmt(l.precio * l.cantidad)}</b></li>`;
+        return `<li><span class="mini-arte">${p ? ilustracion(p) : ''}</span><span class="mini-txt"><b>${esc(p ? this.nombreDe(p) : l.nombre)}</b><small>${l.cantidad} × ${this.fmt(l.precio)}</small></span><b>${this.fmt(l.precio * l.cantidad)}</b></li>`;
       }).join('')}</ul>
-      <p class="mini-total"><span>Total añadido</span><b>${this.fmt(total)}</b></p>` : '<p class="mini-vacio">Aún no has añadido nada.</p>'}
-      ${hayCompra ? '<button type="button" class="btn primario mini-ir" data-ir-compra>Ir al carrito y pagar</button>' : ''}
-      <p class="mini-nota">${this.moneda !== 'EUR' ? 'Importes orientativos en ' + MONEDAS[this.moneda].nombre.toLowerCase() + '; el pedido se cobra en euros. ' : ''}El carrito y el pago están en Compra.</p>`;
+      <p class="mini-total"><span>${esc(t.totalAnadido)}</span><b>${this.fmt(total)}</b></p>` : `<p class="mini-vacio">${esc(t.cestaVacia)}</p>`}
+      ${hayCompra ? `<button type="button" class="btn primario mini-ir" data-ir-compra>${esc(t.irCarrito)}</button>` : ''}
+      <p class="mini-nota">${this.moneda !== 'EUR' ? esc(t.notaMoneda(t.monedaNombre[this.moneda])) : ''}${esc(t.notaCarrito)}</p>`;
   }
 
   _volar(origen) {
@@ -413,53 +584,60 @@ export class UcjcDescubrimiento extends HTMLElement {
     ], { duration: 820, easing: 'cubic-bezier(.5,0,.3,1)' }).onfinish = () => { fantasma.remove(); bump(); };
   }
 
-  _toast(html) {
+  _toast(html, aviso = false) {
     const t = this.$('[data-toast]');
-    t.innerHTML = `<span class="toast-ok">${ICONO.ok}</span><span>${html}</span>`;
+    t.innerHTML = `<span class="toast-ok">${aviso ? ICONO.candado : ICONO.ok}</span><span>${html}</span>`;
+    t.classList.toggle('pausa', aviso);
     t.classList.add('visible');
     clearTimeout(this._toastT);
-    this._toastT = setTimeout(() => t.classList.remove('visible'), 2600);
+    this._toastT = setTimeout(() => t.classList.remove('visible'), aviso ? 3600 : 2600);
   }
 
   /* -------------------------------------------------------------- detalle */
 
-  abrirDetalle(id, origen = null) {
+  /** Abre la ficha y manda seleccion-cambiada@1 (salvo al rehacerla por moneda o idioma). */
+  abrirDetalle(id, origen = null, { silencio = false } = {}) {
+    const t = this.t;
     const p = PRODUCTOS_POR_ID[id];
     if (!p) return;
     this.detalle = { id, color: this.colores[id] || p.colores[0], talla: null, cantidad: 1 };
+    if (!silencio) emitir(EVT_SELECCION, detalleSeleccion(p));
     const caja = this.$('[data-detalle]');
     const rel = PRODUCTOS.filter((x) => x.id !== id && x.categoria === p.categoria).concat(PRODUCTOS.filter((x) => x.id !== id && x.categoria !== p.categoria)).slice(0, 4);
+    const etiqueta = this._en ? p.en.etiqueta : p.etiqueta;
+    const enCarrito = this.lineas.get(id)?.cantidad || 0;
     caja.innerHTML = `
       <div class="det-fondo" data-cerrar></div>
-      <div class="det-panel" role="dialog" aria-modal="true" aria-label="${esc(p.nombre)}">
-        <button type="button" class="det-cerrar" data-cerrar aria-label="Cerrar">${ICONO.cerrar}</button>
+      <div class="det-panel" role="dialog" aria-modal="true" aria-label="${esc(this.nombreDe(p))}">
+        <button type="button" class="det-cerrar" data-cerrar aria-label="${esc(t.cerrar)}">${ICONO.cerrar}</button>
         <div class="det-media" style="--tinte:${COLORES[this.detalle.color].fondo}">
-          ${p.etiqueta ? `<span class="tag">${esc(p.etiqueta)}</span>` : ''}
+          ${etiqueta ? `<span class="tag">${esc(etiqueta)}</span>` : ''}
+          ${enCarrito ? `<span class="en-carrito">${esc(t.enCarrito(enCarrito))}</span>` : ''}
           <div class="det-arte" data-det-arte>${ilustracion(p, this.detalle.color)}</div>
         </div>
         <div class="det-info">
-          <p class="det-cat">${nombreCat(p.categoria)} · Producto oficial</p>
-          <h2>${esc(p.nombre)}</h2>
-          <p class="det-val">${estrellas(p.valoracion)} <b>${String(p.valoracion).replace('.', ',')}</b> <span>(${p.resenas} reseñas)</span></p>
-          <p class="det-precio">${this.fmt(p.precio)}<small>IVA incluido · recogida gratis en campus</small></p>
-          <p class="det-desc">${esc(p.descripcion)}</p>
-          <div class="det-bloque"><span class="det-et">Color · <b data-det-color-nombre>${COLORES[this.detalle.color].nombre}</b></span>
-            <div class="swatches grandes">${p.colores.map((c) => `<button type="button" role="radio" data-det-color="${c}" aria-checked="${c === this.detalle.color}" aria-label="${COLORES[c].nombre}" style="--c:${COLORES[c].fondo}"></button>`).join('')}</div></div>
-          ${p.tallas.length ? `<div class="det-bloque"><span class="det-et">Talla</span><div class="tallas">${p.tallas.map((t) => `<button type="button" data-det-talla="${t}" aria-pressed="false">${t}</button>`).join('')}</div><p class="det-aviso" data-det-aviso></p></div>` : ''}
+          <p class="det-cat">${esc(this._cat(p.categoria))} · ${esc(t.oficial)}</p>
+          <h2>${esc(this.nombreDe(p))}</h2>
+          <p class="det-val">${this._estrellas(p.valoracion)} <b>${this._en ? p.valoracion : String(p.valoracion).replace('.', ',')}</b> <span>${esc(t.resenasN(p.resenas))}</span></p>
+          <p class="det-precio">${this.fmt(p.precio)}<small>${esc(t.iva)}</small></p>
+          <p class="det-desc">${esc(this._en ? p.en.descripcion : p.descripcion)}</p>
+          <div class="det-bloque"><span class="det-et">${esc(t.color)} · <b data-det-color-nombre>${esc(this._color(this.detalle.color))}</b></span>
+            <div class="swatches grandes">${p.colores.map((c) => `<button type="button" role="radio" data-det-color="${c}" aria-checked="${c === this.detalle.color}" aria-label="${esc(this._color(c))}" style="--c:${COLORES[c].fondo}"></button>`).join('')}</div></div>
+          ${p.tallas.length ? `<div class="det-bloque"><span class="det-et">${esc(t.talla)}</span><div class="tallas">${p.tallas.map((x) => `<button type="button" data-det-talla="${x}" aria-pressed="false">${x}</button>`).join('')}</div><p class="det-aviso" data-det-aviso></p></div>` : ''}
           <div class="det-compra">
-            <div class="cantidad"><button type="button" data-det-cant="-1" aria-label="Menos">−</button><span data-det-num>1</span><button type="button" data-det-cant="1" aria-label="Más">+</button></div>
-            <button type="button" class="btn primario grande" data-det-anadir><span>Añadir a la cesta</span></button>
+            <div class="cantidad"><button type="button" data-det-cant="-1" aria-label="${esc(t.menos)}">−</button><span data-det-num>1</span><button type="button" data-det-cant="1" aria-label="${esc(t.mas)}">+</button></div>
+            <button type="button" class="btn primario grande" data-det-anadir><span>${esc(t.anadirCesta)}</span></button>
           </div>
-          <details class="det-acc" open><summary>Detalles</summary><ul>${p.detalles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
-          <details class="det-acc"><summary>Envío y devoluciones</summary><p>Recogida gratis en cualquier campus en 24 h. Envío a domicilio en 48–72 h. Tienes 30 días para devolverlo.</p></details>
-          <div class="rel"><p class="det-et">Combina con</p><div class="rel-fila">${rel.map((r) => `<button type="button" class="rel-item" data-rel="${r.id}" style="--tinte:${COLORES[r.colores[0]].fondo}"><span class="arte">${ilustracion(r)}</span><small>${esc(r.nombre)}</small><b>${this.fmt(r.precio)}</b></button>`).join('')}</div></div>
+          <details class="det-acc" open><summary>${esc(t.detalles)}</summary><ul>${(this._en ? p.en.detalles : p.detalles).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
+          <details class="det-acc"><summary>${esc(t.envio)}</summary><p>${esc(t.envioTxt)}</p></details>
+          <div class="rel"><p class="det-et">${esc(t.combina)}</p><div class="rel-fila">${rel.map((r) => `<button type="button" class="rel-item" data-rel="${r.id}" style="--tinte:${COLORES[r.colores[0]].fondo}"><span class="arte">${ilustracion(r)}</span><small>${esc(this.nombreDe(r))}</small><b>${this.fmt(r.precio)}</b></button>`).join('')}</div></div>
         </div>
       </div>`;
     caja.hidden = false;
     const panel = caja.querySelector('.det-panel');
     const destino = caja.querySelector('.det-arte');
     panel.querySelector('[data-cerrar]').focus({ preventScroll: true });
-    if (this.reducido || !panel.animate) return;
+    if (this.reducido || !panel.animate || silencio) return;
     caja.querySelector('.det-fondo').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
     panel.animate([{ opacity: 0, transform: 'translateY(40px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.2,.9,.2,1)' });
     // Morph de la ilustración desde la tarjeta hasta el panel (FLIP).
@@ -476,11 +654,13 @@ export class UcjcDescubrimiento extends HTMLElement {
     panel.querySelectorAll('.det-info > *').forEach((el, i) => el.animate([{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 480, delay: 120 + i * 40, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
   }
 
-  cerrarDetalle(rapido = false) {
+  /** Cierra la ficha y manda seleccion-cambiada@1 con todo a null (salvo al rehacerla). */
+  cerrarDetalle(rapido = false, { silencio = false } = {}) {
     const caja = this.$('[data-detalle]');
     if (!this.detalle) return;
     const id = this.detalle.id;
     this.detalle = null;
+    if (!silencio) emitir(EVT_SELECCION, detalleSeleccion(null));
     const fin = () => { caja.hidden = true; caja.innerHTML = ''; };
     if (this.reducido || rapido || !caja.animate) return fin();
     caja.querySelector('.det-fondo').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: 'forwards' });
@@ -492,7 +672,7 @@ export class UcjcDescubrimiento extends HTMLElement {
     const p = PRODUCTOS_POR_ID[this.detalle.id];
     this.detalle.color = color;
     this.$$('[data-det-color]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.detColor === color)));
-    this.$('[data-det-color-nombre]').textContent = COLORES[color].nombre;
+    this.$('[data-det-color-nombre]').textContent = this._color(color);
     this.$('.det-media').style.setProperty('--tinte', COLORES[color].fondo);
     const arte = this.$('[data-det-arte]');
     arte.innerHTML = ilustracion(p, color);
@@ -501,16 +681,17 @@ export class UcjcDescubrimiento extends HTMLElement {
   }
 
   _anadirDesdeDetalle(boton) {
+    const t = this.t;
     const p = PRODUCTOS_POR_ID[this.detalle.id];
     if (p.tallas.length && !this.detalle.talla) {
-      this.$('[data-det-aviso]').textContent = 'Elige una talla para continuar.';
+      this.$('[data-det-aviso]').textContent = t.eligeParaSeguir;
       this.$('.tallas').animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], { duration: 300 });
       return;
     }
-    this.anadir(p, { cantidad: this.detalle.cantidad }, this.$('[data-det-arte]'));
+    if (!this.anadir(p, { cantidad: this.detalle.cantidad }, this.$('[data-det-arte]'))) return;
     boton.classList.add('hecho');
-    boton.innerHTML = `${ICONO.ok}<span>Añadido</span>`;
-    setTimeout(() => { if (boton.isConnected) { boton.classList.remove('hecho'); boton.innerHTML = '<span>Añadir otra vez</span>'; } }, 1600);
+    boton.innerHTML = `${ICONO.ok}<span>${esc(t.anadido)}</span>`;
+    setTimeout(() => { if (boton.isConnected) { boton.classList.remove('hecho'); boton.innerHTML = `<span>${esc(t.anadirOtra)}</span>`; } }, 1600);
   }
 
   /* ------------------------------------------------------------ modo */

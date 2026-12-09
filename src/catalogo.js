@@ -43,6 +43,28 @@ export const PRODUCTOS = [
   { id: 'prod-114', nombre: 'Set de pins', categoria: 'regalos', precio: 7.5, tallas: [], tipo: 'pins', colores: ['turquesa', 'petroleo'], valoracion: 4.8, resenas: 52, descripcion: 'Cuatro pins esmaltados para personalizar la mochila o la chaqueta.', detalles: ['4 pins', 'Esmalte duro', 'Cierre de mariposa'] },
 ];
 
+/** Textos en inglés del catálogo (preferencias-cambiadas@1). El carrito recibe siempre el nombre de catálogo en español. */
+const EN = {
+  'prod-101': ['UCJC Tech T-shirt', 'Breathable, quick-dry fabric with the UCJC wordmark on the chest. Made for the Villafranca sports centre and for every day.', ['100 % recycled polyester', 'Regular fit', 'Wash at 30 °C'], 'Best seller'],
+  'prod-102': ['Hoodie', 'The classic hoodie: brushed fleece inside, lined hood and kangaroo pocket. The unofficial library uniform.', ['80 % organic cotton · 20 % polyester', '350 g/m²', 'Soft oversize'], 'Icon'],
+  'prod-103': ['Windbreaker jacket', 'Light, water-repellent and packable into its own pocket. For walks between faculties when the weather changes.', ['Ripstop nylon', 'Adjustable hood', 'Packs into its pocket']],
+  'prod-104': ['Official football kit', 'The kit worn by the university teams. Polo-collar shirt with optional back number in store.', ['Technical fabric with side mesh', 'Embroidered crest', 'Athletic fit'], 'Official'],
+  'prod-105': ['UCJC Backpack', 'Padded 15" laptop compartment, front pocket and water-resistant fabric.', ['22 litres', '15" laptop sleeve', 'Padded back']],
+  'prod-106': ['A4 Notebook', 'Hardcover, 120 sheets of 5 mm squared paper and an elastic closure. Notes with style.', ['120 sheets · 90 g', '5 mm squares', 'FSC paper']],
+  'prod-107': ['Graduation mug', '350 ml ceramic mug with “Class of 2027” in gold. Dishwasher safe, ready for the pre-exam coffee.', ['350 ml ceramic', 'Dishwasher safe', 'Gold print'], 'Gift'],
+  'prod-108': ['Metal keyring', 'Enamelled zamak with the UCJC wordmark. Small, heavy and timeless.', ['Enamelled zamak', '45 mm', 'Steel ring']],
+  'prod-109': ['Embroidered cap', 'Six panels of washed cotton, curved peak and front embroidery in yellow thread.', ['Washed cotton', 'Metal buckle', 'One size'], 'New'],
+  'prod-110': ['Thermal bottle', 'Double-walled stainless steel: 24 h cold, 12 h hot. Fits the backpack bottle pocket.', ['750 ml', 'BPA free', 'Vacuum double wall'], 'New'],
+  'prod-111': ['Campus tote bag', 'Heavy canvas with long handles. For your laptop, notes and the shopping on the way back to halls.', ['340 g/m² canvas', 'Inside pocket', '38 × 42 cm']],
+  'prod-112': ['Villafranca joggers', 'Soft fleece, elastic drawstring waist and ankle cuffs. The perfect match for the hoodie.', ['80 % cotton', 'Side pockets', 'Tapered fit']],
+  'prod-113': ['Knitted scarf', 'Double-knit stripes in the university colours with fringed ends.', ['Soft acrylic', '160 × 22 cm', 'Jacquard stripes'], 'Winter'],
+  'prod-114': ['Pin set', 'Four enamel pins to customise your backpack or jacket.', ['4 pins', 'Hard enamel', 'Butterfly clasp']],
+};
+PRODUCTOS.forEach((p) => {
+  const [nombre, descripcion, detalles, etiqueta] = EN[p.id];
+  p.en = { nombre, descripcion, detalles, etiqueta: etiqueta || null };
+});
+
 export const PRODUCTOS_POR_ID = Object.fromEntries(PRODUCTOS.map((p) => [p.id, p]));
 
 /** Ofertas de Black Friday: solo se aplican dentro del modo Black Friday. */
@@ -75,9 +97,11 @@ export const MONEDAS = {
 };
 
 /** Convierte un precio en euros a la moneda indicada y lo formatea. */
-export const formatoMoneda = (euros, moneda = 'EUR') => {
+export const formatoMoneda = (euros, moneda = 'EUR', idioma = 'es-ES') => {
   const m = MONEDAS[moneda] || MONEDAS.EUR;
-  return (Math.round(euros * m.tasa * 100) / 100).toLocaleString('es-ES', { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' });
+  const n = Math.round(euros * m.tasa * 100) / 100;
+  try { return n.toLocaleString(idioma, { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' }); }
+  catch { return n.toLocaleString('es-ES', { style: 'currency', currency: MONEDAS[moneda] ? moneda : 'EUR' }); }
 };
 
 export const euros = (n) =>
@@ -90,7 +114,7 @@ export const normal = (t) =>
 export function filtrar(productos, { categoria = 'todo', texto = '', orden = 'destacados' } = {}) {
   const q = normal(texto).trim();
   let r = productos.filter((p) => (categoria === 'todo' || p.categoria === categoria)
-    && (!q || normal(`${p.nombre} ${p.categoria} ${p.descripcion}`).includes(q)));
+    && (!q || normal(`${p.nombre} ${p.categoria} ${p.descripcion} ${p.en ? `${p.en.nombre} ${p.en.descripcion}` : ''}`).includes(q)));
   if (orden === 'precio-asc') r = [...r].sort((a, b) => a.precio - b.precio);
   else if (orden === 'precio-desc') r = [...r].sort((a, b) => b.precio - a.precio);
   else if (orden === 'valoracion') r = [...r].sort((a, b) => b.valoracion - a.valoracion);
