@@ -6,6 +6,8 @@ con un globo en directo que se recorre haciendo scroll (inspirado en el *Live Gl
 
 ## Versión actual: v0.5.0
 
+Evidencia de la secuencia del 16/12 (8 pasos, capturas, consola y deuda): [docs/EVIDENCIA-16-12.md](docs/EVIDENCIA-16-12.md).
+
 `remote.js`: https://juampee.github.io/descubrimiento-muy-mejorado/v0.5.0/remote.js
 
 Shell `v0.3.20` · contratos `v0.2.17` · 45 tests (`npm test`).
