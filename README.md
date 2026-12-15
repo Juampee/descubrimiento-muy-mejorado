@@ -4,11 +4,34 @@ Pieza **Descubrimiento** alternativa para la [Tienda UCJC](https://cesar-andress
 catálogo editorial con la identidad de la UCJC, transiciones en todo, y un **modo Black Friday** aparte
 con un globo en directo que se recorre haciendo scroll (inspirado en el *Live Globe* de Shopify).
 
-## Versión actual: v0.4.0
+## Versión actual: v0.5.0
 
-`remote.js`: https://juampee.github.io/descubrimiento-muy-mejorado/v0.4.0/remote.js
+`remote.js`: https://juampee.github.io/descubrimiento-muy-mejorado/v0.5.0/remote.js
 
-Shell `v0.3.16` · contratos `v0.2.16` · 35 tests (`npm test`).
+Shell `v0.3.20` · contratos `v0.2.17` · 45 tests (`npm test`).
+
+### Nuevo en v0.5.0 (contratos `@2` del 14/12)
+
+| Evento | Qué hace Descubrimiento |
+| --- | --- |
+| Manda `ucjc:descubrimiento:anadir-al-carrito@2` `{ productoId, nombre, precio, cantidad, moneda }` | Cada añadido sale como `@1` (precio en euros, para Compra A) y en el mismo instante como `@2` con el **precio en la moneda que se ve** (Opción A). Compra B y C emparejan los dos y añaden una sola vez. Mismo `productoId` y mismo nombre siempre, para que Compra agregue en una línea. |
+| Escucha `ucjc:compra:carrito-cambiado@2` | «En el carrito (3)», bolsa y mini cesta con lo que dice Compra; los precios del carrito se pasan desde su moneda a la que se ve. Si Compra responde al momento, la cesta no se cuenta dos veces. |
+| Escucha `ucjc:datos:lista-pedidos-cambiada@2` | «Vuelve a comprar» con el último pedido; ignora ecos viejos por `revision`; `logout` lo quita. |
+
+
+### Secuencia de integración del 16/12 (probada en el shell real)
+
+Query: `?identidad=b&descubrimiento=c&compra=c&datos=b` (también probada con `compra=b`).
+
+| Paso | Resultado |
+| --- | --- |
+| 1 Login demo | `sesion-cambiada@1` · Datos: `lista@2` causa `login` |
+| 2–3 EUR → USD → EUR + misma camiseta | `anadir-al-carrito@1` + `@2` (19,99 EUR · 21,99 USD · 19,99 EUR) · Compra: **1 línea · cantidad 3** · Descubrimiento: «En el carrito (3)» |
+| 4 Confirmar | `pedido-confirmado@2` con una moneda · `carrito-cambiado@2` vacío |
+| 5 Mis pedidos | `lista@2` causa `pedido`, revision 2 · el pedido se ve |
+| 6 Logout | `lista@2` usuario `null`, causa `logout` · Datos sin ningún pedido en pantalla |
+| 7 Login otra vez | `lista@2` causa `login`, revision 3 · vuelve el pedido (IndexedDB) |
+| 8 Preferencias | inglés: Identidad, Descubrimiento, Compra C y Datos cambian de idioma |
 
 ### Qué manda
 

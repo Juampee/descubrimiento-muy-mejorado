@@ -16,6 +16,10 @@ export const EVT_CARRITO_CAMBIADO = 'ucjc:compra:carrito-cambiado@1';
 export const EVT_PREFERENCIAS = 'ucjc:identidad:preferencias-cambiadas@1';
 export const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 export const EVT_LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
+/** @2 firmados el 14/12 (obligatorios en Pages el 16/12). */
+export const EVT_CARRITO_2 = 'ucjc:descubrimiento:anadir-al-carrito@2';    // lo manda Descubrimiento: + moneda
+export const EVT_CARRITO_CAMBIADO_2 = 'ucjc:compra:carrito-cambiado@2';  // carrito mono-moneda
+export const EVT_LISTA_2 = 'ucjc:datos:lista-pedidos-cambiada@2';        // + causa y revision
 
 /** presentacion-campus@1: se emite con ucjcCampus.emitir si el shell lo ofrece; si no, con window.dispatchEvent. */
 function emitir(nombre, detail) {
@@ -59,6 +63,16 @@ export function detalleCarrito(producto, { precio = producto.precio, cantidad = 
     precio: redondear(precio),
     cantidad: Math.max(1, Math.floor(Number(cantidad) || 1)),
   };
+}
+
+/**
+ * detail EXACTO de anadir-al-carrito@2: los cuatro del @1 más moneda, con el precio unitario
+ * EN ESA MONEDA (Opción A, mesa 14/12). Mismo id y mismo nombre de catálogo que el @1.
+ */
+export function detalleCarrito2(producto, { precio = producto.precio, cantidad = 1, moneda = 'EUR' } = {}) {
+  const m = MONEDAS[moneda] ? moneda : 'EUR';
+  const base = detalleCarrito(producto, { precio, cantidad });
+  return { ...base, precio: redondear(base.precio * MONEDAS[m].tasa), moneda: m };
 }
 
 const ICONO = {
@@ -107,14 +121,17 @@ export class UcjcDescubrimiento extends HTMLElement {
     if (window.ucjcCampus?.version !== '1') console.warn('[descubrimiento] sin campus: se usan los valores de reserva');
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
+      window.ucjcCampus?.adoptar?.(this.shadowRoot);
       this._enlazarRaiz();
       this._montar();
     }
     this._bajas = [
-      escuchar(EVT_CARRITO_CAMBIADO, (e) => this._recibirCarrito(e.detail)),
+      escuchar(EVT_CARRITO_CAMBIADO, (e) => this._recibirCarrito(e.detail, 1)),
+      escuchar(EVT_CARRITO_CAMBIADO_2, (e) => this._recibirCarrito(e.detail, 2)),
+      escuchar(EVT_LISTA_2, (e) => this._recibirLista(e.detail, 2)),
       escuchar(EVT_PREFERENCIAS, (e) => this._recibirPreferencias(e.detail)),
       escuchar(EVT_CHECKOUT, (e) => this._recibirCheckout(e.detail)),
-      escuchar(EVT_LISTA, (e) => this._recibirLista(e.detail)),
+      escuchar(EVT_LISTA, (e) => this._recibirLista(e.detail, 1)),
     ];
     if (this.getAttribute('modo') === 'black-friday') this.cambiarModo('bf', { sinCortina: true });
     else this._emitirCampana(); // al cargar se avisa del estado actual (contrato campana-cambiada@1)
@@ -173,8 +190,13 @@ export class UcjcDescubrimiento extends HTMLElement {
 
   /* ------------------------------------------------------------------ eventos */
 
-  _emitirCarrito(detail) {
+  /**
+   * Un añadido sale como @1 (precio en euros, para quien aún solo escuche el @1) y, en el mismo
+   * instante, como @2 (precio en la moneda que se ve). Compra B y C emparejan los dos y añaden una vez.
+   */
+  _emitirCarrito(detail, detail2) {
     emitir(EVT_CARRITO, detail);
+    if (detail2) emitir(EVT_CARRITO_2, detail2);
   }
 
   /** campana-cambiada@1 (firmado): al cargar, al encender y al apagar el Black Friday. */
@@ -182,10 +204,22 @@ export class UcjcDescubrimiento extends HTMLElement {
     emitir(EVT_CAMPANA, detalleCampana(this.modo === 'bf'));
   }
 
-  /** carrito-cambiado@1: «En el carrito (2)» en las tarjetas, contador de la bolsa y mini cesta con lo que dice Compra. */
-  _recibirCarrito(d = {}) {
+  /**
+   * carrito-cambiado@1 y @2: «En el carrito (2)» en las tarjetas, contador de la bolsa y mini cesta con lo que dice Compra.
+   * El @2 trae la moneda de todos los precios: se pasan a euros por dentro y se enseñan en la moneda elegida.
+   * En cuanto llega un @2, el @1 (sin moneda) ya no manda.
+   */
+  _recibirCarrito(d = {}, version = 1) {
+    if (version === 1 && this._carritoV2) return;
+    let tasa = 1;
+    if (version === 2) {
+      if (!MONEDAS[d.moneda]) return;
+      this._carritoV2 = true;
+      tasa = MONEDAS[d.moneda].tasa;
+    }
     const lineas = Array.isArray(d.lineas) ? d.lineas : [];
-    this.lineas = new Map(lineas.filter((l) => l && l.productoId).map((l) => [String(l.productoId), { nombre: String(l.nombre ?? l.productoId), precio: Number(l.precio) || 0, cantidad: Math.max(0, Number(l.cantidad) || 0) }]));
+    this._carritoRecibido = true;
+    this.lineas = new Map(lineas.filter((l) => l && l.productoId).map((l) => [String(l.productoId), { nombre: String(l.nombre ?? l.productoId), precio: redondear((Number(l.precio) || 0) / tasa), cantidad: Math.max(0, Number(l.cantidad) || 0) }]));
     this.enBolsa = Number(d.totalLineas) || [...this.lineas.values()].reduce((t, l) => t + l.cantidad, 0);
     if (this.lineas.size) this._ultimasLineas = lineas.map((l) => ({ productoId: String(l.productoId), nombre: String(l.nombre ?? ''), precio: Number(l.precio) || 0, cantidad: Number(l.cantidad) || 1 }));
     if (!this.enBolsa) this.checkout = null; // carrito vacío: el pago terminó o se canceló
@@ -216,8 +250,22 @@ export class UcjcDescubrimiento extends HTMLElement {
     if (this.shadowRoot) this._pintarAvisos();
   }
 
-  /** lista-pedidos-cambiada@1: bloque «Vuelve a comprar» con el último pedido. */
-  _recibirLista(d = {}) {
+  /**
+   * lista-pedidos-cambiada@1 y @2: bloque «Vuelve a comprar» con el último pedido.
+   * Con el @2 se ignora un eco viejo (revision menor o igual que la última de ese usuario, regla 5)
+   * y, en cuanto llega uno, el @1 ya no manda.
+   */
+  _recibirLista(d = {}, version = 1) {
+    if (version === 1 && this._listaV2) return;
+    if (version === 2) {
+      const clave = d.usuarioId == null ? '__null__' : String(d.usuarioId);
+      const rev = Number(d.revision);
+      if (!Number.isInteger(rev) || rev < 1) return;
+      this._revisiones ||= {};
+      if (rev <= (this._revisiones[clave] || 0)) return;
+      this._revisiones[clave] = rev;
+      this._listaV2 = true;
+    }
     const antes = this.lista?.ultimoPedidoId;
     this.lista = d.usuarioId && Number(d.totalPedidos) > 0 ? { usuarioId: String(d.usuarioId), totalPedidos: Number(d.totalPedidos), ultimoPedidoId: d.ultimoPedidoId ? String(d.ultimoPedidoId) : null } : null;
     // Un pedido nuevo: se recuerda qué había en la cesta para poder repetirlo.
@@ -526,10 +574,15 @@ export class UcjcDescubrimiento extends HTMLElement {
       return null;
     }
     const detail = detalleCarrito(producto, { precio, cantidad });
-    this._emitirCarrito(detail);
-    this.enBolsa += detail.cantidad;
-    const l = this.lineas.get(detail.productoId);
-    if (l) l.cantidad += detail.cantidad; else this.lineas.set(detail.productoId, { nombre: detail.nombre, precio: detail.precio, cantidad: detail.cantidad });
+    this._carritoRecibido = false;
+    this._emitirCarrito(detail, detalleCarrito2(producto, { precio, cantidad, moneda: this.moneda }));
+    // Si Compra ya ha respondido con carrito-cambiado (lo hace en el mismo instante), manda lo que dice Compra;
+    // si no (variantes sin carrito-cambiado), se cuenta aquí.
+    if (!this._carritoRecibido) {
+      this.enBolsa += detail.cantidad;
+      const l = this.lineas.get(detail.productoId);
+      if (l) l.cantidad += detail.cantidad; else this.lineas.set(detail.productoId, { nombre: detail.nombre, precio: detail.precio, cantidad: detail.cantidad });
+    }
     const n = this.$('[data-bolsa]');
     n.textContent = this.enBolsa;
     this._marcarCarrito();
